@@ -805,6 +805,33 @@ class ModelResolverTest < Minitest::Test
     assert_nil provider.request
   end
 
+  def test_model_rejects_document_types_its_provider_does_not_accept
+    provider = RecordingProvider.new
+    def provider.accepts_document?(media_type) = media_type == "application/pdf"
+    model = LittleGhost::Model.new(provider:, target: "test:documents")
+    sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    request = LittleGhost::ModelRequest.new(messages: [
+      LittleGhost::Message.new(role: :user, content: [
+        LittleGhost::Content::Document.new(data: "xlsx", media_type: sheet, name: "budget.xlsx")
+      ])
+    ])
+
+    error = assert_raises(LittleGhost::UnsupportedInputError) { model.stream(request).to_a }
+
+    assert_includes error.message, "#{sheet} attachments"
+    assert_nil provider.request
+    assert model.accepts_document?("application/pdf")
+    refute model.accepts_document?(sheet)
+  end
+
+  def test_model_accepts_documents_only_when_details_and_provider_allow_them
+    details = LittleGhost::Models::Details.new(target: "test:documents", attributes: {input_modalities: %w[text pdf]})
+    model = LittleGhost::Model.new(provider: RecordingProvider.new, target: "test:documents", details:)
+
+    assert model.accepts_document?("application/pdf")
+    refute model.accepts_document?("text/csv")
+  end
+
   def test_provider_credentials_are_resolved_at_model_construction
     with_configuration(
       providers: "providers:\n  router:\n    adapter: test\n",

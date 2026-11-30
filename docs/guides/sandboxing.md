@@ -107,6 +107,12 @@ second text reference. Filesystem Tools can list `workspace://artifacts` when a
 later operation needs the stored copy. Messages added while the Run is active
 receive the same treatment.
 
+A document the model cannot read, such as a spreadsheet sent to a model whose
+provider accepts only PDF and text files, reaches the model as a short notice
+naming its stored copy instead. The agent can then inspect or convert the file
+with Tools. The conversation keeps the original document, so a model that
+accepts the type still receives it.
+
 LittleGhost limits the number and size of files stored from each message and
 across the complete Run. Those limits also include Tool artifacts and oversized
 Tool results. A successful operation stores all of its files. If storage fails

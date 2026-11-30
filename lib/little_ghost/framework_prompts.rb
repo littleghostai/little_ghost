@@ -123,6 +123,7 @@ module LittleGhost
       Entry.new(key: "artifacts/presentation/format/workspace_references", summary: "Workspace artifact reference appendix", locals: %i[references], required: true),
       Entry.new(key: "artifacts/presentation/notices/full_result", summary: "Stored full-result notice", locals: %i[artifact preview], required: true),
       Entry.new(key: "artifacts/presentation/notices/storage_failed", summary: "Oversized-result storage failure notice", locals: %i[preview], required: true),
+      Entry.new(key: "artifacts/presentation/notices/unreadable_document", summary: "Unreadable document notice", locals: %i[name media_type bytes reference], required: true),
       Entry.new(key: "artifacts/errors/preparation_failed", summary: "Artifact preparation failure feedback", locals: %i[error_class], required: true),
       Entry.new(key: "artifacts/errors/resolver_invalid", summary: "Invalid artifact resolver feedback", required: true),
       Entry.new(key: "artifacts/errors/value_unstorable", summary: "Unstorable artifact value feedback", required: true),

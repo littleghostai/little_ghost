@@ -327,7 +327,8 @@ Once enabled, artifact handling covers three cases:
   document.
 - Tool artifacts are stored and returned to the model as images or documents
   for its next turn only. `read_file` on the stored reference shows an image
-  again on a later turn.
+  again on a later turn. A document the model cannot read arrives as a notice
+  naming its stored copy.
 - Oversized successful Tool values are stored automatically. The model receives
   a short preview and a reference instead of the complete value.
 

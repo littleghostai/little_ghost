@@ -119,7 +119,12 @@ document = LittleGhost::Content::Document.new(
 `Image` and `Document` hold the original bytes. Serialization base64-encodes
 them when they cross a JSON boundary, which increases request size. The
 resolved model checks the content type against its advertised input
-capabilities before making the provider request.
+capabilities and the document types its provider accepts before making the
+provider request. OpenRouter, for example, accepts PDF and text documents but
+not spreadsheets or word-processing files. Within an Agent, a document the
+model cannot read reaches it as a short notice instead; see
+[Sandboxing](sandboxing.md) for how stored copies let the agent still use the
+file.
 
 > **Safety note:** When content comes from an upload, check its size and actual
 > file type before creating the block. Send it only to a provider you use for

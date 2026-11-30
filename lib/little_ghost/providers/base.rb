@@ -52,6 +52,11 @@ module LittleGhost
         raise UnsupportedModelOperationError, "#{self.class} does not support decisions"
       end
 
+      # Whether the provider accepts a Content::Document of +media_type+. The
+      # default accepts every type; an adapter whose provider rejects some
+      # document types overrides it so Model can reject them before a request.
+      def accepts_document?(_media_type) = true
+
       # Applies provider-specific capability constraints before streaming.
       def prepare_request(request, capabilities:)
         request

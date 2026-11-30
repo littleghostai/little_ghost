@@ -67,6 +67,10 @@ Use OpenRouter's `publisher/model` form, such as
 The selected model must support embeddings before you call
 `LittleGhost.embed`.
 
+OpenRouter accepts PDF and text documents. Other document types, such as
+spreadsheets and word-processing files, are rejected before the request is
+sent.
+
 OpenRouter chooses which upstream provider serves each request. To prefer the
 lowest-latency provider, set an explicit order, or disable fallbacks, pass
 OpenRouter's [provider selection](https://openrouter.ai/docs/guides/routing/provider-selection)

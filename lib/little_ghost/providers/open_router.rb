@@ -77,6 +77,14 @@ module LittleGhost
         )
       end
 
+      # OpenRouter accepts PDF and text documents as file parts and rejects
+      # other types, such as spreadsheets and word-processing files, whichever
+      # model the request is routed to.
+      def accepts_document?(media_type)
+        type = media_type.to_s.downcase
+        type == "application/pdf" || type.start_with?("text/")
+      end
+
       # Filters unsupported model settings when the request requires advertised
       # capabilities.
       def prepare_request(request, capabilities:)
