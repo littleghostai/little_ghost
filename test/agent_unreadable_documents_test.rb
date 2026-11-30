@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "tmpdir"
 
 class AgentUnreadableDocumentsTest < Minitest::Test
   XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -49,6 +50,23 @@ class AgentUnreadableDocumentsTest < Minitest::Test
     assert_includes result.messages.find { |item| item.role == :user }.content, sheet
   end
 
+  def test_input_document_stored_by_the_artifacts_hook_keeps_its_reference_when_its_name_is_sanitized
+    sheet = LittleGhost::Content::Document.new(data: "xlsx bytes", media_type: XLSX, name: "Presupuesto año `2024`.xlsx")
+    hook = LittleGhost::Runtime::Hooks::Artifacts.configured.new
+    model = PdfAndTextModel.new("done")
+
+    with_run(LittleGhost::Message.new(role: :user, content: ["Summarize this", sheet])) do |run|
+      hook.prepare_execution(run)
+      LittleGhost::Agent.new(model:).call(run.invocation.message)
+
+      reference = run.invocation.message.metadata.fetch("little_ghost_artifacts").fetch(0).fetch("reference")
+      notice = model.requests.first.messages.last.content.last.text
+      assert_includes notice, reference
+      assert_includes notice, "`Presupuesto año _2024_.xlsx`"
+      assert_equal "xlsx bytes", File.binread(run.workspace.resolve(reference))
+    end
+  end
+
   def test_unreadable_document_without_a_workspace_copy_says_so
     sheet = LittleGhost::Content::Document.new(data: "xlsx bytes", media_type: XLSX, name: "budget.xlsx")
     model = PdfAndTextModel.new("done")
@@ -70,35 +88,58 @@ class AgentUnreadableDocumentsTest < Minitest::Test
     assert_equal [pdf, csv], model.requests.first.messages.last.content
   end
 
-  def test_unreadable_tool_presentation_reaches_the_model_as_its_workspace_reference
-    sheet = LittleGhost::Content::Document.new(data: "xlsx bytes", media_type: XLSX, name: "export.xlsx")
-    stored = LittleGhost::Artifact.materialized(
-      reference: "workspace://artifacts/export.xlsx", bytes: 10, media_type: XLSX, name: "export.xlsx"
-    )
-    tool = LittleGhost::Tool.define(name: "export", description: "Exports a sheet") { "exported" }
+  def test_each_unreadable_tool_presentation_reaches_the_model_as_its_own_workspace_reference
+    sheets = %w[first second].to_h do |name|
+      [name, LittleGhost::Content::Document.new(data: "same size", media_type: XLSX, name: "report.xlsx")]
+    end
+    stored = sheets.to_h do |name, sheet|
+      [name, LittleGhost::Artifact.materialized(
+        reference: "workspace://artifacts/#{name}/report.xlsx", bytes: sheet.data.bytesize, media_type: XLSX, name: "report.xlsx"
+      )]
+    end
+    tools = sheets.keys.map { |name| LittleGhost::Tool.define(name:, description: "Exports a sheet") { "exported" } }
     agent_class = Class.new(LittleGhost::Agent) do
       after_tool do |payload|
         result = payload.fetch(:result)
+        name = payload.fetch(:tool).tool_name
         LittleGhost::Support::Callbacks.replace(
           payload.merge(
             result: LittleGhost::Tool::ExecutionResult.new(
               content: result.content, status: result.status, error: result.error,
-              artifacts: [stored], presentation_content: [sheet]
+              artifacts: [stored.fetch(name)], presentation_content: [sheets.fetch(name)]
             )
           )
         )
       end
     end
-    tool_use = LittleGhost::Content::ToolUse.new(id: "call-1", name: "export", input: {})
-    model = PdfAndTextModel.new([tool_use], "done")
-    agent = agent_class.new(model:, tools: [tool])
+    uses = sheets.keys.map { |name| LittleGhost::Content::ToolUse.new(id: "call-#{name}", name:, input: {}) }
+    model = PdfAndTextModel.new(uses, "done")
+    agent = agent_class.new(model:, tools:)
 
-    agent.call("export it")
+    agent.call("export both")
 
-    presentation = model.requests.last.messages.last
-    assert_equal :user, presentation.role
-    assert_includes presentation.content.first.text, "workspace://artifacts/export.xlsx"
+    notices = model.requests.last.messages.last(2).map { |message| message.content.first.text }
+    assert_includes notices.first, "workspace://artifacts/first/report.xlsx"
+    assert_includes notices.last, "workspace://artifacts/second/report.xlsx"
   ensure
     agent&.close
+  end
+
+  private
+
+  def with_run(message)
+    Dir.mktmpdir do |root|
+      workspace = LittleGhost::Workspace.new(root:, paths: {artifacts: "artifacts"}).open
+      run = LittleGhost::Run.new(
+        invocation: LittleGhost::Invocation.new(message:),
+        runtime: TestRuntime.new,
+        entrypoint_class: LittleGhost::Agent,
+        workspace:
+      )
+      yield run
+    ensure
+      run&.close
+      workspace&.close
+    end
   end
 end
