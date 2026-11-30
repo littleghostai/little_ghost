@@ -13,6 +13,8 @@ module LittleGhost
     def details = Models::Details.new(target:)
     # Normalized feature support used for request strategy selection.
     def capabilities = ModelCapabilities.permissive
+    # Whether the model can read a Content::Document of +media_type+.
+    def accepts_document?(_media_type) = true
   end
 
   # Model is the resolved connection between an agent selection and a provider.
@@ -20,8 +22,9 @@ module LittleGhost
   # selected a role, canonical target, or inline configuration.
   #
   # It merges profile settings into every ModelRequest, validates attachment
-  # modalities declared in metadata, lets providers prepare capability-sensitive
-  # requests, and delegates the normalized stream to the provider.
+  # modalities declared in metadata and document types the provider accepts,
+  # lets providers prepare capability-sensitive requests, and delegates the
+  # normalized stream to the provider.
   class Model
     include ModelInterface
 
@@ -106,28 +109,46 @@ module LittleGhost
       @capabilities ||= provider.capabilities(metadata: details.attributes)
     end
 
+    # Whether this model can read a Content::Document of +media_type+: its
+    # details do not rule out the document modality and its provider accepts
+    # the type. #stream raises UnsupportedInputError for a document that fails
+    # this check.
+    def accepts_document?(media_type)
+      modality_supported?(document_modality(media_type)) && provider.accepts_document?(media_type)
+    end
+
     private
 
     def validate_input_modalities!(request)
-      supported = details.input_modalities
-      return unless supported
-
-      required = request.messages.flat_map do |message|
+      missing = request.messages.flat_map do |message|
         message.content.filter_map do |block|
           case block
-          when Content::Image then "image"
-          when Content::Document then (block.media_type == "application/pdf") ? "pdf" : "file"
+          when Content::Image
+            "image" unless modality_supported?("image")
+          when Content::Document
+            modality = document_modality(block.media_type)
+            if !modality_supported?(modality)
+              modality
+            elsif !provider.accepts_document?(block.media_type)
+              block.media_type
+            end
           end
         end
       end.uniq
-      available = Array(supported).map { |value| value.to_s.downcase }
-      missing = required.reject do |modality|
-        available.include?(modality) || (modality == "pdf" && available.include?("file"))
-      end
       return if missing.empty?
 
       raise UnsupportedInputError,
         "The selected model does not support #{missing.join(" and ")} attachments. Choose a compatible model or remove those attachments."
+    end
+
+    def document_modality(media_type) = (media_type == "application/pdf") ? "pdf" : "file"
+
+    def modality_supported?(modality)
+      supported = details.input_modalities
+      return true unless supported
+
+      available = Array(supported).map { |value| value.to_s.downcase }
+      available.include?(modality) || (modality == "pdf" && available.include?("file"))
     end
   end
 end

@@ -1,0 +1,18 @@
+<%#
+# Key: artifacts/presentation/notices/unreadable_document
+# Purpose: Unreadable document notice.
+# Used: Sent to the model in place of a document whose type the model or its provider does not accept.
+# Locals:
+# - name: Document display name, or nil.
+# - media_type: Document media type.
+# - bytes: Document size in bytes.
+# - reference: Model-visible workspace reference for the stored copy, or nil when none is available.
+# Constraints:
+# - Must render non-blank.
+-%>
+<% label = name.to_s.empty? ? "A document" : "The document `#{name}`" -%>
+<% if reference -%>
+<%= label %> (<%= media_type %>, <%= bytes %> bytes) cannot be read directly by this model. Its copy is in the workspace at <%= reference %>; use the available tools to inspect or convert it.
+<% else -%>
+<%= label %> (<%= media_type %>, <%= bytes %> bytes) cannot be read directly by this model, and no workspace copy is available.
+<% end -%>

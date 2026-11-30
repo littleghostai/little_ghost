@@ -266,7 +266,7 @@ module LittleGhost
         summary_request = ModelRequest.new(
           messages: [
             Message.new(role: :system, content: render_framework_prompt("context_management/summary/system_instruction")),
-            *messages,
+            *readable_documents(messages),
             Message.new(role: :user, content: render_framework_prompt("context_management/summary/request"))
           ],
           tools: [],

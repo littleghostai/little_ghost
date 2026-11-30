@@ -13,6 +13,16 @@ class OpenRouterTest < Minitest::Test
     end
   end
 
+  def test_accepts_only_pdf_and_text_documents
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "openai/gpt-test")
+
+    assert provider.accepts_document?("application/pdf")
+    assert provider.accepts_document?("text/csv")
+    assert provider.accepts_document?("Text/Plain")
+    refute provider.accepts_document?("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    refute provider.accepts_document?("application/msword")
+  end
+
   def test_adds_attribution_session_reasoning_and_cache_settings
     transport = CaptureTransport.new
     provider = LittleGhost::Providers::OpenRouter.new(

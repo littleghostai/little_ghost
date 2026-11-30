@@ -1480,6 +1480,7 @@ module LittleGhost
       end
       messages.replace(request.messages)
       context.checkpoint(messages)
+      request = request_with_readable_documents(request)
       model_handle = start_instrumentation(
         :model,
         operation_id:,
@@ -2481,10 +2482,12 @@ require_relative "agent/skills"
 require_relative "agent/tool_loop"
 require_relative "agent/context_management"
 require_relative "agent/delegation"
+require_relative "agent/unreadable_documents"
 
 LittleGhost::Agent.include(
   LittleGhost::Agent::Delegation,
   LittleGhost::Agent::Skills,
   LittleGhost::Agent::ContextManagement,
-  LittleGhost::Agent::ToolLoop
+  LittleGhost::Agent::ToolLoop,
+  LittleGhost::Agent::UnreadableDocuments
 )
