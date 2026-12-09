@@ -56,6 +56,44 @@ class AnthropicTest < Minitest::Test
     refute body.key?("cache_ttl")
   end
 
+  def test_caches_the_conversation_at_its_last_cacheable_block
+    transport = Transport.new([{type: "message_start", message: {id: "message-1", model: "claude"}}, {type: "message_stop"}])
+    provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport:)
+    last = LittleGhost::Message.new(role: :assistant, content: [
+      LittleGhost::Content::Text.new(text: "Checking"),
+      LittleGhost::Content::Reasoning.new(text: "thinking", signature: "sig")
+    ])
+    request = LittleGhost::ModelRequest.new(messages: [LittleGhost::Message.new(role: :user, content: "Hi"), last])
+
+    provider.stream(request).to_a
+
+    body = JSON.parse(transport.arguments.fetch(:body))
+    assert_nil body.dig("messages", 0, "content", 0, "cache_control")
+    assert_equal [{"type" => "ephemeral"}, nil], body.dig("messages", 1, "content").map { |block| block["cache_control"] }
+  end
+
+  def test_caches_the_prefix_for_its_ttl_and_the_conversation_briefly
+    transport = Transport.new([{type: "message_start", message: {id: "message-1", model: "claude"}}, {type: "message_stop"}])
+    provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada"], metadata: {cache_prefix_blocks: 1})
+    messages = [system, LittleGhost::Message.new(role: :user, content: "Hi"), LittleGhost::Message.new(role: :assistant, content: "Hello"), LittleGhost::Message.new(role: :user, content: "Thanks")]
+
+    provider.stream(LittleGhost::ModelRequest.new(messages:, settings: {cache_ttl: "1h"})).to_a
+
+    body = JSON.parse(transport.arguments.fetch(:body))
+    assert_equal({"type" => "ephemeral", "ttl" => "1h"}, body.dig("system", 0, "cache_control"))
+    assert_equal [nil, nil, {"type" => "ephemeral"}], body.fetch("messages").map { |message| message.dig("content", -1, "cache_control") }
+  end
+
+  def test_does_not_cache_a_single_request_without_tools
+    transport = Transport.new([{type: "message_start", message: {id: "message-1", model: "claude"}}, {type: "message_stop"}])
+    provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport:)
+
+    provider.stream(LittleGhost::ModelRequest.new(messages: [LittleGhost::Message.new(role: :user, content: "Summarize this")])).to_a
+
+    refute_includes transport.arguments.fetch(:body), "cache_control"
+  end
+
   def test_rejects_an_unsupported_cache_ttl_without_a_system_prompt
     provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport: Transport.new([]))
     request = LittleGhost::ModelRequest.new(messages: [LittleGhost::Message.new(role: :user, content: "Hi")], settings: {cache_ttl: "1d"})
