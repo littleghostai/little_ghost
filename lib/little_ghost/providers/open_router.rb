@@ -23,11 +23,12 @@ module LittleGhost
     # that advertise it. The +provider_routing+ setting passes OpenRouter's
     # provider preferences, such as <tt>{sort: "latency"}</tt>, with each request.
     #
-    # Anthropic models cache the conversation as it grows. When the system
-    # message separates a stable prefix from per-invocation context, that
-    # prefix is cached too, so invocations sharing it reuse the cache. The
-    # +cache_ttl+ setting, <tt>"5m"</tt> (the default) or <tt>"1h"</tt>, sets
-    # how long Anthropic cache entries live.
+    # Anthropic models cache the conversation as it grows. The +cache_ttl+
+    # setting, <tt>"5m"</tt> (the default) or <tt>"1h"</tt>, sets how long
+    # those entries live. When the system message separates a stable prefix
+    # from per-invocation context, that prefix is cached with +cache_ttl+ so
+    # invocations sharing it reuse it, and the conversation after it is cached
+    # for five minutes, which covers consecutive turns at a lower write cost.
     class OpenRouter < OpenAICompatible
       include PromptCache
 
@@ -160,7 +161,7 @@ module LittleGhost
         result[:reasoning] = reasoning || {effort:} if reasoning || effort
         session_id = settings[:session_id] || settings["session_id"]
         result[:session_id] = session_id.to_s.slice(0, 256) if session_id
-        result[:cache_control] = ephemeral_cache_control(settings) if model_prefix?(TOP_LEVEL_CACHE_MODELS)
+        result[:cache_control] = prefix_cache_control(settings) if model_prefix?(TOP_LEVEL_CACHE_MODELS)
         prompt_cache_key = settings[:prompt_cache_key] || settings["prompt_cache_key"]
         result[:prompt_cache_key] = prompt_cache_key if prompt_cache_key
         routing = settings[:provider_routing] || settings["provider_routing"]
@@ -193,11 +194,30 @@ module LittleGhost
         end
         if model_prefix?(TOP_LEVEL_CACHE_MODELS)
           prefix = system_cache_prefix(request.messages)
-          add_message_cache_control(body[:messages], prefix:, cache_control: ephemeral_cache_control(request.settings)) if prefix
+          if prefix
+            body[:cache_control] = CONVERSATION_CACHE_CONTROL
+            add_message_cache_control(body[:messages], prefix:, cache_control: prefix_cache_control(request.settings))
+            # OpenRouter emulates top-level caching on Bedrock with a trailing breakpoint, but not once a block has one.
+            add_conversation_cache_control(body[:messages], cache_control: CONVERSATION_CACHE_CONTROL)
+          end
         elsif model_prefix?(MESSAGE_CACHE_MODELS)
           add_message_cache_control(body[:messages], prefix: system_cache_prefix(request.messages), cache_control: {type: "ephemeral"})
         end
         body
+      end
+
+      def add_conversation_cache_control(messages, cache_control:)
+        message = messages.last
+        return if message.nil? || %w[system developer].include?(message[:role])
+
+        content = message[:content]
+        if content.is_a?(String)
+          message[:content] = [{type: "text", text: content, cache_control:}] unless content.empty?
+          return
+        end
+
+        block = Array(content).reverse.find { |candidate| candidate[:type] == "text" }
+        block[:cache_control] = cache_control if block && !block.key?(:cache_control)
       end
 
       def model_prefix?(prefixes)

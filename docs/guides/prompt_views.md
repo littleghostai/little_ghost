@@ -119,9 +119,11 @@ declarations, and then the context as a separate system block. With
 `openrouter:anthropic/...` and `anthropic:` models, the system prompt and
 framework instructions are cached as one prefix that requests for different
 customers share. Skill discovery instructions, which can differ between
-requests, follow the context. Set the `cache_ttl` model setting to `"1h"` to
-keep cache entries for an hour instead of five minutes when requests arrive
-less often.
+requests, follow the context. The conversation after the prefix is cached
+too, for five minutes, which covers consecutive turns. Set the `cache_ttl`
+model setting to `"1h"` to keep the shared prefix for an hour instead of five
+minutes when requests arrive less often; conversation entries keep the shorter
+lifetime because longer ones cost more to write.
 
 The context is still a system instruction. A value such as a customer's name
 may come from that customer, so present it as data rather than as an

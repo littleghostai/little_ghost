@@ -104,12 +104,53 @@ class OpenRouterTest < Minitest::Test
     provider.stream(LittleGhost::ModelRequest.new(messages:, settings: {cache_ttl: "1h"})).to_a
 
     body = JSON.parse(transport.request[:body])
-    assert_equal({"type" => "ephemeral", "ttl" => "1h"}, body["cache_control"])
+    assert_equal({"type" => "ephemeral"}, body["cache_control"])
     assert_equal(
       [{"type" => "ephemeral", "ttl" => "1h"}, nil, nil],
       body.dig("messages", 0, "content").map { |block| block["cache_control"] }
     )
     refute body.key?("cache_ttl")
+  end
+
+  def test_caches_the_conversation_briefly_after_the_long_lived_system_prefix_for_anthropic
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada"], metadata: {cache_prefix_blocks: 1})
+    call = LittleGhost::Content::ToolUse.new(id: "call-1", name: "lookup", input: {})
+    messages = [
+      system,
+      LittleGhost::Message.new(role: :user, content: "Hello"),
+      LittleGhost::Message.new(role: :assistant, content: [call]),
+      LittleGhost::Message.new(role: :tool, content: [LittleGhost::Content::ToolResult.new(tool_use_id: "call-1", content: "Found", status: :success)])
+    ]
+
+    provider.stream(LittleGhost::ModelRequest.new(messages:, tools: [{name: "lookup", description: "Look up", input_schema: {type: "object"}}], settings: {cache_ttl: "1h"})).to_a
+
+    body = JSON.parse(transport.request[:body])
+    assert_equal "tool", body.dig("messages", -1, "role")
+    marked = body["messages"].flat_map { |message| Array(message["content"]).grep(Hash) }.filter_map { |block| block["cache_control"] }
+    assert_equal [{"type" => "ephemeral", "ttl" => "1h"}, {"type" => "ephemeral"}], marked
+    assert_equal({"type" => "ephemeral"}, body.dig("messages", -1, "content", 0, "cache_control"))
+  end
+
+  def test_caches_a_first_turn_user_message_after_the_stable_system_prefix_for_anthropic
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada"], metadata: {cache_prefix_blocks: 1})
+
+    provider.stream(LittleGhost::ModelRequest.new(messages: [system, LittleGhost::Message.new(role: :user, content: "Hello")])).to_a
+
+    body = JSON.parse(transport.request[:body])
+    assert_equal [{"type" => "text", "text" => "Hello", "cache_control" => {"type" => "ephemeral"}}], body.dig("messages", -1, "content")
+  end
+
+  def test_anthropic_without_a_stable_prefix_caches_with_the_configured_ttl
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport:)
+
+    provider.stream(LittleGhost::ModelRequest.new(messages: [{role: :user, content: "Hello"}], settings: {cache_ttl: "1h"})).to_a
+
+    assert_equal({"type" => "ephemeral", "ttl" => "1h"}, JSON.parse(transport.request[:body])["cache_control"])
   end
 
   def test_anthropic_system_without_a_stable_prefix_relies_on_top_level_caching
@@ -121,6 +162,7 @@ class OpenRouterTest < Minitest::Test
     body = JSON.parse(transport.request[:body])
     assert_equal({"type" => "ephemeral"}, body["cache_control"])
     assert_nil body.dig("messages", 0, "content", 0, "cache_control")
+    refute_includes body.dig("messages", -1).to_s, "cache_control"
   end
 
   def test_rejects_an_unsupported_cache_ttl

@@ -19,10 +19,11 @@ module LittleGhost
     # ProviderError subclasses. It uses the built-in HTTP client and does not
     # require Anthropic's SDK.
     #
-    # When the system message separates a stable prefix from per-invocation
-    # context, the prefix is cached so invocations sharing it reuse it. The
-    # +cache_ttl+ setting, <tt>"5m"</tt> (the default) or <tt>"1h"</tt>, sets
-    # how long that cache entry lives.
+    # Requests that continue a conversation or offer tools cache the
+    # conversation so far for five minutes, so the next turn reuses it. When the system message separates a stable prefix
+    # from per-invocation context, the prefix is cached as well so invocations
+    # sharing it reuse it. The +cache_ttl+ setting, <tt>"5m"</tt> (the default)
+    # or <tt>"1h"</tt>, sets how long the prefix entry lives.
     #
     # The Messages API rejects tool-call history in a request without tools, so
     # such a request, like a context summary, sends each ToolUse and ToolResult
@@ -100,12 +101,18 @@ module LittleGhost
           messages: messages.map { |message| anthropic_message(message) }
         }
         body[:system] = system.flat_map { |message| message.content.map { |block| anthropic_content(block) } } unless system.empty?
-        cache_control = ephemeral_cache_control(request.settings)
+        cache_control = prefix_cache_control(request.settings)
         mark_system_cache_prefix(body[:system], request.messages, cache_control) if body[:system]
+        mark_conversation_cache(body[:messages]) if request.tools.any? || messages.length > 1
         body[:tools] = request.tools.map { |tool| anthropic_tool(tool) } unless request.tools.empty?
         body[:tool_choice] = (request.tool_choice == :required) ? {type: "any"} : {type: "tool", name: request.tool_choice[:name].to_s} if request.tool_choice
         request.settings.each { |key, value| body[key] = value unless %i[reasoning_effort max_tokens cache_ttl].include?(key.to_sym) }
         body
+      end
+
+      def mark_conversation_cache(messages)
+        block = messages.last&.fetch(:content)&.reverse&.find { |candidate| candidate[:type] != "thinking" }
+        block[:cache_control] = CONVERSATION_CACHE_CONTROL if block
       end
 
       def mark_system_cache_prefix(blocks, messages, cache_control)
