@@ -32,6 +32,17 @@ class PromptResolverTest < Minitest::Test
     assert_equal "invocation", @resolver.render("system", invocation_paths: [trusted])
   end
 
+  def test_reports_whether_a_template_exists_in_any_root
+    write(@application, "support/system_context.erb", "context")
+    write(@invocation, "billing/system_context.erb", "context")
+    invocation_paths = [LittleGhost::TrustedPath.new(@invocation)]
+
+    assert @resolver.exist?("support/system_context")
+    refute @resolver.exist?("billing/system_context")
+    assert @resolver.exist?("billing/system_context", invocation_paths:)
+    assert_raises(LittleGhost::InvalidPromptTemplateError) { @resolver.exist?("../outside") }
+  end
+
   def test_rejects_untrusted_invocation_template_paths
     assert_raises(ArgumentError) do
       @resolver.render("system", invocation_paths: [@invocation])

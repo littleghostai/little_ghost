@@ -40,6 +40,30 @@ class AnthropicTest < Minitest::Test
     assert_equal "secret", transport.arguments.dig(:headers, "x-api-key")
   end
 
+  def test_caches_the_stable_system_prefix
+    transport = Transport.new([{type: "message_start", message: {id: "message-1", model: "claude"}}, {type: "message_stop"}])
+    provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada"], metadata: {cache_prefix_blocks: 1})
+    request = LittleGhost::ModelRequest.new(
+      messages: [system, LittleGhost::Message.new(role: :user, content: "Hi")],
+      settings: {cache_ttl: "1h"}
+    )
+
+    provider.stream(request).to_a
+
+    body = JSON.parse(transport.arguments.fetch(:body))
+    assert_equal [{"type" => "ephemeral", "ttl" => "1h"}, nil], body.fetch("system").map { |block| block["cache_control"] }
+    refute body.key?("cache_ttl")
+  end
+
+  def test_rejects_an_unsupported_cache_ttl_without_a_system_prompt
+    provider = LittleGhost::Providers::Anthropic.new(api_key: "secret", model: "claude", transport: Transport.new([]))
+    request = LittleGhost::ModelRequest.new(messages: [LittleGhost::Message.new(role: :user, content: "Hi")], settings: {cache_ttl: "1d"})
+
+    error = assert_raises(LittleGhost::ConfigurationError) { provider.stream(request).to_a }
+    assert_match "cache_ttl", error.message
+  end
+
   def test_sends_tool_history_as_text_only_when_the_request_declares_no_tools
     history = [
       LittleGhost::Message.new(role: :user, content: "Where is order A1?"),

@@ -98,6 +98,38 @@ instruction.
 Every rendered value may be sent to the model provider. Put only data that
 belongs in the prompt into the view.
 
+## Keep per-request context after the stable prompt
+
+Providers that support prompt caching reuse a prompt prefix that earlier
+requests already sent. A value that changes between requests, such as the
+customer's name, ends the reusable prefix wherever it appears, so instructions
+after it are processed again on every request.
+
+Put those values in `system_context.erb` beside the system prompt view, for
+example `app/prompts/customer_support/system_context.erb`:
+
+```erb
+The customer is <%= @customer_name %>, on the <%= @plan %> plan.
+```
+
+LittleGhost renders it with the same locals and prepared values as
+`system_prompt.erb`, without calling the `system_prompt` method again. It sends
+the system prompt, followed by framework instructions such as code-mode tool
+declarations, and then the context as a separate system block. With
+`openrouter:anthropic/...` and `anthropic:` models, the system prompt and
+framework instructions are cached as one prefix that requests for different
+customers share. Skill discovery instructions, which can differ between
+requests, follow the context. Set the `cache_ttl` model setting to `"1h"` to
+keep cache entries for an hour instead of five minutes when requests arrive
+less often.
+
+The context is still a system instruction. A value such as a customer's name
+may come from that customer, so present it as data rather than as an
+instruction to follow.
+
+An inline `system_prompt` declaration takes precedence over both views, so
+`system_context.erb` is used only with a file-backed system prompt.
+
 ## Share a small partial
 
 Partials keep repeated instructions in one place. Create `app/prompts/shared/_voice.erb`:

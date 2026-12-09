@@ -6,14 +6,16 @@ module LittleGhost
       module Host # :nodoc:
         SOURCE = <<~'RUBY'
             require "json"
+            protocol_input = STDIN.dup
             protocol_output = STDOUT.dup
             protocol_output.sync = true
+            STDIN.reopen(File::NULL)
             STDOUT.reopen(STDERR)
             STDOUT.sync = true
             begin
             read_exactly = lambda do |length|
               value = +"".b
-              value << (STDIN.read(length - value.bytesize) || raise("incomplete protocol frame")) while value.bytesize < length
+              value << (protocol_input.read(length - value.bytesize) || raise("incomplete protocol frame")) while value.bytesize < length
               value
             end
             read_frame = lambda do
@@ -103,6 +105,7 @@ module LittleGhost
             end
             concurrency = request.fetch("concurrency")
             tools.define_singleton_method(:parallel) do |*operations|
+              operations = operations.first if operations.length == 1 && operations.first.is_a?(Array)
               raise ArgumentError, messages.fetch("parallel_callables") unless operations.all? { |operation| operation.respond_to?(:call) }
               operations.each_slice(concurrency).flat_map do |batch|
                 batch.map { |operation| Thread.new { operation.call } }.map(&:value)

@@ -861,6 +861,18 @@ module LittleGhost
     # variables, even when this method raises. Objects are not duplicated, so
     # treat mutable values as read-only or assign a copy. Subclasses may call
     # +super+ before preparing additional values.
+    #
+    # Keep content that changes between invocations, such as the customer's
+    # name or account details, in an optional <tt>system_context.erb</tt> beside
+    # the system prompt template:
+    #
+    #   Customer: <%= @customer_name %>
+    #
+    # It renders with the same locals and prepared values, without calling this
+    # action again, and follows the system prompt and framework instructions as
+    # a separate system block. Providers that support prompt caching cache the
+    # system prompt before it, so invocations with the same system prompt reuse
+    # that prefix even when their context differs.
     def system_prompt
     end
 
@@ -1097,8 +1109,8 @@ module LittleGhost
       )
       context.check!
       messages = history.map { |message| Message.coerce(message) }
-      prompt = rendered_system_prompt(template_locals, template_paths)
-      messages.unshift(Message.new(role: :system, content: prompt)) unless prompt.to_s.empty?
+      system_message = rendered_system_message(template_locals, template_paths)
+      messages.unshift(system_message) if system_message
       messages << (input.is_a?(Message) ? input : Message.new(role: :user, content: input))
       structured_result_repair_due = false
 
@@ -2237,24 +2249,36 @@ module LittleGhost
       @structured_output_strategy&.tool? ? :tool : :provider
     end
 
-    def rendered_system_prompt(locals, invocation_paths)
+    def rendered_system_message(locals, invocation_paths)
       prompt = self.class.system_prompt
       prompt = prompt.call(locals) if prompt.respond_to?(:call)
-      return append_code_mode_instructions(prompt) if prompt
+      return system_message(append_code_mode_instructions(prompt)) if prompt
       template = self.class.system_template
       if instance_of?(Agent) && run && !template
-        return append_code_mode_instructions(render_framework_prompt("agent/system/default"))
+        return system_message(append_code_mode_instructions(render_framework_prompt("agent/system/default")))
       end
 
       template ||= "#{self.class.logical_path}/system_prompt" if run
       return nil unless template
 
-      append_code_mode_instructions(@template_resolver.render(
-        template,
-        locals: locals,
-        assigns: prepare_prompt_view_assigns,
-        invocation_paths: invocation_paths
-      ))
+      assigns = prepare_prompt_view_assigns
+      stable = append_code_mode_instructions(@template_resolver.render(template, locals:, assigns:, invocation_paths:))
+      directory = File.dirname(template)
+      context_template = (directory == ".") ? "system_context" : "#{directory}/system_context"
+      unless run && @template_resolver.respond_to?(:exist?) &&
+          @template_resolver.exist?(context_template, invocation_paths:)
+        return system_message(stable)
+      end
+
+      context = @template_resolver.render(context_template, locals:, assigns:, invocation_paths:).strip
+      return system_message(context) if stable.empty?
+
+      content = context.empty? ? [stable] : [stable, context]
+      Message.new(role: :system, content:, metadata: {cache_prefix_blocks: 1})
+    end
+
+    def system_message(prompt)
+      Message.new(role: :system, content: prompt) unless prompt.to_s.empty?
     end
 
     def initialize_code_mode
