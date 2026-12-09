@@ -396,6 +396,9 @@ module LittleGhost
     def sandbox = binding.sandbox
 
     # Validates +input+ and invokes the Tool, returning its normalized outcome.
+    # Where the input schema does not accept a string, a string that exactly
+    # spells an integer, number, or boolean is converted to that value before
+    # validation, and the Tool receives the converted input.
     #
     # Cancellation, deadline, and cleanup exceptions remain control-flow
     # exceptions. ToolError and unexpected failures become sanitized error
@@ -403,6 +406,7 @@ module LittleGhost
     def execute(input, context: RunContext.new)
       context ||= RunContext.new
       errors = if self.class.validate_input_schema_value
+        input = ScalarCoercion.new(self.class.input_schema).coerce(input)
         SchemaValidator.new(self.class.input_schema, prompt_renderer: method(:framework_prompt)).validate(input)
       else
         []
@@ -514,6 +518,64 @@ module LittleGhost
     def framework_prompt(key, **locals)
       return agent.render_framework_prompt(key, **locals) if agent
       FrameworkPrompts.for_runtime(runtime).render(key, locals:)
+    end
+
+    # Models sometimes quote scalars, such as <tt>"90"</tt> for an integer.
+    class ScalarCoercion # :nodoc:
+      INTEGER = /\A-?\d+\z/
+      NUMBER = /\A-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?\z/
+
+      def initialize(schema)
+        @schema = schema
+      end
+
+      def coerce(value) = coerce_value(@schema, value)
+
+      private
+
+      def coerce_value(schema, value)
+        return value unless schema.is_a?(Hash)
+
+        case value
+        when String then coerce_string(Array(schema["type"]).map(&:to_s), value)
+        when Hash then coerce_object(schema, value)
+        when Array then coerce_array(schema["items"], value)
+        else value
+        end
+      end
+
+      def coerce_object(schema, value)
+        properties = schema.fetch("properties", {})
+        additional = schema["additionalProperties"]
+        changes = value.each_with_object({}) do |(key, child), result|
+          coerced = coerce_value(properties[key.to_s] || (additional if additional.is_a?(Hash)), child)
+          result[key] = coerced unless coerced.equal?(child)
+        end
+        changes.empty? ? value : value.to_h.merge(changes)
+      end
+
+      def coerce_array(schema, value)
+        return value unless schema.is_a?(Hash)
+
+        coerced = value.map { |child| coerce_value(schema, child) }
+        unchanged = coerced.zip(value).all? { |new_value, old_value| new_value.equal?(old_value) }
+        unchanged ? value : coerced
+      end
+
+      def coerce_string(types, value)
+        return value if types.empty? || types.include?("string")
+
+        if types.include?("integer") && value.match?(INTEGER)
+          Integer(value, 10)
+        elsif types.include?("number") && value.match?(NUMBER)
+          number = value.match?(INTEGER) ? Integer(value, 10) : Float(value)
+          number.finite? ? number : value
+        elsif types.include?("boolean") && %w[true false].include?(value)
+          value == "true"
+        else
+          value
+        end
+      end
     end
 
     class SchemaValidator # :nodoc:

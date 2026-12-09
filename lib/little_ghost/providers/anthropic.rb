@@ -5,6 +5,7 @@ require "json"
 require_relative "../support/http_client"
 require_relative "../support/sse_parser"
 require_relative "anthropic/catalog_source"
+require_relative "prompt_cache"
 require_relative "tool_transcript"
 
 module LittleGhost
@@ -18,11 +19,18 @@ module LittleGhost
     # ProviderError subclasses. It uses the built-in HTTP client and does not
     # require Anthropic's SDK.
     #
+    # When the system message separates a stable prefix from per-invocation
+    # context, the prefix is cached so invocations sharing it reuse it. The
+    # +cache_ttl+ setting, <tt>"5m"</tt> (the default) or <tt>"1h"</tt>, sets
+    # how long that cache entry lives.
+    #
     # The Messages API rejects tool-call history in a request without tools, so
     # such a request, like a context summary, sends each ToolUse and ToolResult
     # as a plain-text transcript of the tool name, JSON input, output, and error
     # status.
     class Anthropic < Base
+      include PromptCache
+
       # Request policy supported by the Anthropic HTTP client.
       def self.request_options = %i[max_response_bytes open_timeout read_timeout].freeze
 
@@ -92,10 +100,18 @@ module LittleGhost
           messages: messages.map { |message| anthropic_message(message) }
         }
         body[:system] = system.flat_map { |message| message.content.map { |block| anthropic_content(block) } } unless system.empty?
+        cache_control = ephemeral_cache_control(request.settings)
+        mark_system_cache_prefix(body[:system], request.messages, cache_control) if body[:system]
         body[:tools] = request.tools.map { |tool| anthropic_tool(tool) } unless request.tools.empty?
         body[:tool_choice] = (request.tool_choice == :required) ? {type: "any"} : {type: "tool", name: request.tool_choice[:name].to_s} if request.tool_choice
-        request.settings.each { |key, value| body[key] = value unless %i[reasoning_effort max_tokens].include?(key.to_sym) }
+        request.settings.each { |key, value| body[key] = value unless %i[reasoning_effort max_tokens cache_ttl].include?(key.to_sym) }
         body
+      end
+
+      def mark_system_cache_prefix(blocks, messages, cache_control)
+        prefix = system_cache_prefix(messages)
+        block = blocks[prefix - 1] if prefix
+        block[:cache_control] = cache_control if block && block[:type] == "text"
       end
 
       def anthropic_message(message)

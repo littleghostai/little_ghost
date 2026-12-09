@@ -95,6 +95,53 @@ class OpenRouterTest < Minitest::Test
     assert_equal({"type" => "ephemeral"}, JSON.parse(transport.request[:body])["cache_control"])
   end
 
+  def test_caches_the_stable_system_prefix_for_anthropic
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada", "Skills"], metadata: {cache_prefix_blocks: 1})
+    messages = [system, LittleGhost::Message.new(role: :user, content: "Hello")]
+
+    provider.stream(LittleGhost::ModelRequest.new(messages:, settings: {cache_ttl: "1h"})).to_a
+
+    body = JSON.parse(transport.request[:body])
+    assert_equal({"type" => "ephemeral", "ttl" => "1h"}, body["cache_control"])
+    assert_equal(
+      [{"type" => "ephemeral", "ttl" => "1h"}, nil, nil],
+      body.dig("messages", 0, "content").map { |block| block["cache_control"] }
+    )
+    refute body.key?("cache_ttl")
+  end
+
+  def test_anthropic_system_without_a_stable_prefix_relies_on_top_level_caching
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport:)
+
+    provider.stream(request(messages: [{role: :system, content: "Stable"}, {role: :user, content: "Hello"}])).to_a
+
+    body = JSON.parse(transport.request[:body])
+    assert_equal({"type" => "ephemeral"}, body["cache_control"])
+    assert_nil body.dig("messages", 0, "content", 0, "cache_control")
+  end
+
+  def test_rejects_an_unsupported_cache_ttl
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "anthropic/claude-sonnet-4", transport: CaptureTransport.new)
+    request = LittleGhost::ModelRequest.new(messages: [{role: :user, content: "Hello"}], settings: {cache_ttl: "1d"})
+
+    error = assert_raises(LittleGhost::ConfigurationError) { provider.stream(request).to_a }
+    assert_match "cache_ttl", error.message
+  end
+
+  def test_marks_the_stable_system_prefix_for_gemini_cache_control
+    transport = CaptureTransport.new
+    provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "google/gemini-3.5-flash", transport:)
+    system = LittleGhost::Message.new(role: :system, content: ["Stable", "Customer: Ada"], metadata: {cache_prefix_blocks: 1})
+
+    provider.stream(LittleGhost::ModelRequest.new(messages: [system, LittleGhost::Message.new(role: :user, content: "Hello")])).to_a
+
+    content = JSON.parse(transport.request[:body]).dig("messages", 0, "content")
+    assert_equal [{"type" => "ephemeral"}, nil], content.map { |block| block["cache_control"] }
+  end
+
   def test_marks_the_first_system_message_for_gemini_cache_control
     transport = CaptureTransport.new
     provider = LittleGhost::Providers::OpenRouter.new(api_key: "secret", model: "google/gemini-3.5-flash", transport:)

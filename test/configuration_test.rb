@@ -1580,6 +1580,57 @@ class ConfigurationTest < Minitest::Test
     end
   end
 
+  def test_system_context_template_follows_the_stable_prompt_as_its_own_block
+    calls = 0
+    agent = Class.new(LittleGhost::Agent) do
+      model "main"
+      system_template "fixture/system_prompt"
+
+      define_method(:system_prompt) do
+        calls += 1
+        @customer = run.invocation[:customer]
+      end
+    end
+    with_runtime(agent:) do |harness, provider, root|
+      File.write(File.join(root, "app/prompts/fixture/system_prompt.erb"), "Help customers politely.")
+      File.write(File.join(root, "app/prompts/fixture/system_context.erb"), "\nCustomer: <%= @customer %> asked <%= invocation.message.text %>\n")
+
+      harness.agent_instance.call(message: "where is my order?", customer: "Ada")
+
+      system = provider.requests.first.messages.first
+      assert_equal :system, system.role
+      assert_equal ["Help customers politely.", "Customer: Ada asked where is my order?"], system.content.map(&:text)
+      assert_equal 1, system.metadata[:cache_prefix_blocks]
+      assert_equal 1, calls
+    end
+  end
+
+  def test_an_empty_system_context_keeps_the_stable_prompt_marked_as_the_cache_prefix
+    with_runtime do |harness, provider, root|
+      File.write(File.join(root, "app/prompts/fixture/system_context.erb"), "<% if false %>unused<% end %>\n")
+
+      harness.agent_instance.call(message: "hello")
+
+      system = provider.requests.first.messages.first
+      assert_equal ["Prompt for hello"], system.content.map(&:text)
+      assert_equal 1, system.metadata[:cache_prefix_blocks]
+    end
+  end
+
+  def test_system_prompt_without_a_context_template_is_a_single_block
+    with_runtime(agent: ConventionalPromptAgent) do |harness, provider, root|
+      prompt = File.join(root, "app/prompts", ConventionalPromptAgent.logical_path, "system_prompt.erb")
+      FileUtils.mkdir_p(File.dirname(prompt))
+      File.write(prompt, "<%= @name %>")
+
+      harness.agent_instance.call(message: "hello")
+
+      system = provider.requests.first.messages.first
+      assert_equal ["Conventional"], system.content.map(&:text)
+      assert_nil system.metadata[:cache_prefix_blocks]
+    end
+  end
+
   def test_named_agent_does_not_fall_back_to_the_old_conventional_template_name
     with_runtime(agent: ConventionalPromptAgent) do |harness, provider, root|
       prompt = File.join(

@@ -54,6 +54,73 @@ class ToolTest < Minitest::Test
     assert_includes result.content, "$.surprise is not allowed"
   end
 
+  class Schedule < LittleGhost::Tool
+    tool_name "schedule"
+    description "Schedules a forecast refresh"
+    input_schema(
+      type: "object",
+      properties: {
+        city: {type: "string"},
+        delay_seconds: {type: ["integer", "null"], minimum: 0},
+        threshold: {type: "number"},
+        notify: {type: "boolean"},
+        days: {type: "array", items: {type: "integer"}},
+        label: {type: ["string", "integer"]}
+      },
+      required: ["city"]
+    )
+
+    def call(input) = input
+  end
+
+  def test_execute_coerces_numeric_and_boolean_strings_where_the_schema_disallows_strings
+    result = Schedule.new.execute(
+      {city: "2024", delay_seconds: "90", threshold: "-2.5e1", notify: "true", days: ["1", "2"], label: "7"}
+    )
+
+    assert result.success?, result.content
+    assert_equal(
+      {"city" => "2024", "delay_seconds" => 90, "threshold" => -25.0, "notify" => true, "days" => [1, 2], "label" => "7"},
+      JSON.parse(result.content)
+    )
+  end
+
+  def test_execute_rejects_strings_that_are_not_exact_scalars
+    result = Schedule.new.execute({"city" => "London", "delay_seconds" => "9.5", "notify" => "yes", "days" => ["1 "]})
+
+    assert result.error?
+    assert_includes result.content, "$.delay_seconds must be integer"
+    assert_includes result.content, "$.notify must be boolean"
+    assert_includes result.content, "$.days[0] must be integer"
+  end
+
+  def test_execute_keeps_strings_that_overflow_to_infinity
+    result = Schedule.new.execute({city: "London", threshold: "1e999"})
+
+    assert result.error?
+    assert_includes result.content, "$.threshold must be number"
+  end
+
+  def test_execute_passes_input_without_coercible_strings_through_unchanged
+    received = nil
+    tool = LittleGhost::Tool.define(name: "lookup", description: "Look up a city.", input_schema: Schedule.input_schema) do |input|
+      received = input
+      "ok"
+    end
+    input = {"city" => "London", "delay_seconds" => 90, "days" => [1]}.freeze
+
+    tool.new.execute(input)
+
+    assert_same input, received
+  end
+
+  def test_execute_validates_coerced_values
+    result = Schedule.new.execute({city: "London", delay_seconds: "-1"})
+
+    assert result.error?
+    assert_includes result.content, "$.delay_seconds must be at least 0"
+  end
+
   def test_execute_rejects_an_incorrect_root_type
     result = Weather.new.execute("London")
 

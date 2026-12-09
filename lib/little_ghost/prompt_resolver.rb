@@ -104,6 +104,15 @@ module LittleGhost
       render_template(normalize_name(name), locals, assigns, roots, [])
     end
 
+    # Returns whether template +name+ resolves in +invocation_paths+ or the
+    # configured paths, using the same lookup as #render.
+    def exist?(name, invocation_paths: [])
+      resolve(normalize_name(name), normalize_invocation_roots(invocation_paths) + @paths)
+      true
+    rescue MissingPromptTemplateError
+      false
+    end
+
     private
 
     def render_template(name, locals, assigns, roots, stack)

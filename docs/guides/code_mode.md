@@ -96,7 +96,7 @@ do not carry into a later `exec`. Within one program, the model can use:
 - Named methods such as `tools.help_center_lookup(query: "refund policy")`.
 - `tools.call(name, arguments)` when the Tool name is dynamic.
 - `tools.parallel` for independent calls whose results should preserve input
-  order.
+  order. It takes callables as separate arguments or as one array.
 - `ALL_TOOLS` to inspect the complete runtime catalog.
 - `text(value)` to add user-visible output.
 - Ordinary Ruby output from `puts`, `print`, `printf`, and `p`, which is

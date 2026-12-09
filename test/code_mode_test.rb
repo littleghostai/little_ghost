@@ -660,6 +660,51 @@ class CodeModeTest < Minitest::Test
     registry&.close
   end
 
+  def test_parallel_accepts_an_array_of_callables
+    tool = LittleGhost::Tool.define(name: "echo", description: "Echo a value.") { |input| input.fetch("value") }
+    registry = LittleGhost::ToolRegistry.new([tool])
+    broker = LittleGhost::CodeMode::Broker.new(registry:)
+    session = ruby_session(broker:)
+
+    result = session.execute(
+      source: "tools.parallel([-> { tools.echo(value: 1) }, -> { tools.echo(value: 2) }])",
+      catalog: broker.catalog
+    )
+
+    assert_equal [1, 2], result.value
+  ensure
+    session&.close
+    registry&.close
+  end
+
+  def test_parallel_rejects_values_that_are_not_callables
+    registry = LittleGhost::ToolRegistry.new([])
+    broker = LittleGhost::CodeMode::Broker.new(registry:)
+    session = ruby_session(broker:)
+
+    result = session.execute(source: "tools.parallel([1, 2])", catalog: broker.catalog)
+
+    assert_equal :error, result.status
+    assert_includes result.error.to_s, "parallel accepts callables"
+  ensure
+    session&.close
+    registry&.close
+  end
+
+  def test_subprocesses_do_not_read_the_protocol_channel
+    registry = LittleGhost::ToolRegistry.new([])
+    broker = LittleGhost::CodeMode::Broker.new(registry:)
+    session = ruby_session(broker:, observation_seconds: 5)
+
+    result = session.execute(source: "`cat`", catalog: broker.catalog)
+
+    assert_equal :completed, result.status
+    assert_equal "", result.value
+  ensure
+    session&.close
+    registry&.close
+  end
+
   def test_ruby_nested_tools_use_scheduler_tasks
     observations = []
     tool = LittleGhost::Tool.define(name: "observe", description: "Observe execution.") do |_input|
